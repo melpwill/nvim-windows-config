@@ -136,6 +136,45 @@ map("n", "<S-Right>", "<C-w>>", silent)
 map("n", "<S-Up>", "<C-w>-", silent)
 map("n", "<S-Down>", "<C-w>+", silent)
 
+-- NORMAL/Terminalモードでペイン操作をAlt系に統一する
+-- Alt+H/J/K/L: 左/下/上/右のペインへ移動
+-- Alt+Shift+H/J/K/L: 幅を縮小/高さを拡大/高さを縮小/幅を拡大
+-- Windows TerminalからAlt+Shift+文字が渡る場合、Shift付きは大文字として届く
+-- TerminalモードではNeovimのNORMALモードに戻してからウィンドウ操作する
+local pane_directions = {
+  { key = "h", direction = "h", label = "左" },
+  { key = "j", direction = "j", label = "下" },
+  { key = "k", direction = "k", label = "上" },
+  { key = "l", direction = "l", label = "右" },
+}
+
+for _, item in ipairs(pane_directions) do
+  local key = "<M-" .. item.key .. ">"
+  local operation = "<C-w>" .. item.direction
+  map("n", key, operation, { silent = true, desc = item.label .. "のペインへ移動" })
+  map("t", key, "<C-\\><C-n>" .. operation, {
+    silent = true,
+    desc = "Terminal: " .. item.label .. "のペインへ移動",
+  })
+end
+
+local pane_resizes = {
+  { key = "H", command = "vertical resize -2", label = "ペインの横幅を狭める" },
+  { key = "J", command = "resize +2", label = "ペインの高さを増やす" },
+  { key = "K", command = "resize -2", label = "ペインの高さを減らす" },
+  { key = "L", command = "vertical resize +2", label = "ペインの横幅を広げる" },
+}
+
+for _, item in ipairs(pane_resizes) do
+  local key = "<M-" .. item.key .. ">"
+  local operation = "<Cmd>" .. item.command .. "<CR>"
+  map("n", key, operation, { silent = true, desc = item.label })
+  map("t", key, "<C-\\><C-n>" .. operation, {
+    silent = true,
+    desc = "Terminal: " .. item.label,
+  })
+end
+
 -- コマンドラインでEmacs風のキー操作を使用する
 local command_line_maps = {
   ["<C-p>"] = "<Up>",
@@ -152,8 +191,9 @@ end
 
 -- Leaderキーマッピング
 map("n", "<leader>w", "<Cmd>write<CR>", silent)
-map("n", "<leader>q", "<Cmd>quit<CR>", silent)
-map("n", "<leader>wq", "<Cmd>wq<CR>", silent)
+-- q/wqはエディター全体の終了に統一し、個別ペインは:closeで閉じる。
+map("n", "<leader>q", "<Cmd>confirm qall<CR>", { desc = "Neovim全体を終了する" })
+map("n", "<leader>wq", "<Cmd>SaveQuitAll<CR>", { desc = "全ファイルを保存して終了する" })
 map("n", "<leader>vs", "<Cmd>vsplit<CR>", silent)
 map("n", "<leader>ss", "<Cmd>split<CR>", silent)
 map("n", "<leader>h", "^")
@@ -268,15 +308,15 @@ end
 
 local claude_executable = resolve_claude_executable()
 
--- Windowsのnpm版Codexはcodex.cmd経由で起動できる。
--- Neovimのexecutable()は.cmdを直接認識しない環境があるため、cmd.exe経由で実行する。
--- npmの内部ディレクトリ構造には依存せず、実在するラッパーを探す。
+-- Windowsのnpm版Codexはcodex.cmd経由で起動できる
+-- Neovimのexecutable()は.cmdを直接認識しない環境があるため、cmd.exe経由で実行する
+-- npmの内部ディレクトリ構造には依存せず、実在するラッパーを探す
 local function resolve_codex_command()
   if vim.fn.has("win32") ~= 1 then
     return { "codex" }
   end
 
-  -- ネイティブのcodex.exeがある場合はそちらを優先する。
+  -- ネイティブのcodex.exeがある場合はそちらを優先する
   local native_executable = vim.fn.exepath("codex.exe")
   if native_executable ~= "" and vim.fn.executable(native_executable) == 1 then
     return { native_executable }
@@ -304,12 +344,12 @@ local function resolve_codex_command()
     end
   end
 
-  -- PATH / nvm-windows / npmグローバルの順に確認する。
+  -- PATH / nvm-windows / npmグローバルの順に確認する
   add_candidate(vim.fn.exepath("codex.cmd"))
   if vim.env.NVM_SYMLINK and vim.env.NVM_SYMLINK ~= "" then
     add_candidate(vim.fs.joinpath(vim.env.NVM_SYMLINK, "codex.cmd"))
   end
-  -- この端末でPowerShellから存在を確認済みのnvm-windowsリンク先。
+  -- この端末でPowerShellから存在を確認済みのnvm-windowsリンク先
   add_candidate("C:/nvm4w/nodejs/codex.cmd")
   if vim.env.APPDATA and vim.env.APPDATA ~= "" then
     add_candidate(vim.fs.joinpath(vim.env.APPDATA, "npm", "codex.cmd"))
@@ -322,35 +362,21 @@ local function resolve_codex_command()
 
   for _, wrapper in ipairs(candidates) do
     if vim.fn.filereadable(wrapper) == 1 then
-      -- cmd.exeにはWindows形式の区切り文字を渡す。
+      -- cmd.exeにはWindows形式の区切り文字を渡す
       local windows_wrapper = wrapper:gsub("/", "\\")
-      -- Sidekickが.exeを直接起動できることを利用し、cmd.exeへ引数を渡す。
+      -- Sidekickが.exeを直接起動できることを利用し、cmd.exeへ引数を渡す
       return { command_shell, "/d", "/c", windows_wrapper }
     end
   end
 
-  -- 実行ファイルがない場合は診断で未認識と表示し、成功を偽装しない。
+  -- 実行ファイルがない場合は診断で未認識と表示し、成功を偽装しない
   return { "codex.cmd" }
 end
 
 local codex_command = resolve_codex_command()
 
--- 各CLIが導入済みであることを確認してから、Sidekickのペインを開く
--- 誤って別のプログラムを起動しないよう、実行コマンドを固定する
-local function open_ai_agent(name, executable)
-  if vim.fn.executable(executable) ~= 1 then
-    vim.notify(
-      string.format("%s が見つかりません。Windows Terminal側で %s --version を確認してください。", name, executable),
-      vim.log.levels.WARN
-    )
-    return
-  end
-
-  require("sidekick.cli").show({ name = name, focus = true })
-end
-
--- 実際にSidekickへ渡しているCLIコマンドと実行可能判定を確認する。
--- :AiCliStatus を実行すると、PATHやnpm配置先の違いをその場で切り分けられる。
+-- 実際にSidekickへ渡しているCLIコマンドと実行可能判定を確認する
+-- :AiCliStatus を実行すると、PATHやnpm配置先の違いをその場で切り分けられる
 vim.api.nvim_create_user_command("AiCliStatus", function()
   local tools = require("sidekick.config").tools()
   for _, name in ipairs({ "antigravity", "claude", "codex" }) do
@@ -365,10 +391,10 @@ vim.api.nvim_create_user_command("AiCliStatus", function()
   end
 end, { desc = "SidekickのAI CLI実行コマンドを診断する" })
 
--- Google Drive for desktopが同期するローカルのMarkdownフォルダーを使用する。
--- Windowsの実際の同期パスは端末ごとに異なるため、NVIM_NOTES_DIRで指定する。
+-- Google Drive for desktopが同期するローカルのMarkdownフォルダーを使用する
+-- Windowsの実際の同期パスは端末ごとに異なるため、NVIM_NOTES_DIRで指定する
 -- 例: PowerShellで $env:NVIM_NOTES_DIR = 'G:\マイドライブ\NotesVault'
--- この機能はGoogle Drive APIを使用せず、ノートは通常のMarkdownファイルとして保存される。
+-- この機能はGoogle Drive APIを使用せず、ノートは通常のMarkdownファイルとして保存される
 local notes_directory = vim.env.NVIM_NOTES_DIR or ""
 if notes_directory ~= "" then
   notes_directory = vim.fs.normalize(vim.fn.expand(notes_directory))
@@ -387,7 +413,7 @@ local function get_notes_directory()
   return notes_directory
 end
 
--- プロジェクトの作業ディレクトリを変更せず、同期フォルダーのホームノートを開く。
+-- プロジェクトの作業ディレクトリを変更せず、同期フォルダーのホームノートを開く
 vim.api.nvim_create_user_command("NotesOpen", function()
   local directory = get_notes_directory()
   if not directory then
@@ -449,6 +475,464 @@ end, { desc = "Google Driveノートの設定と依存ツールを確認する" 
 map("n", "<leader>no", "<Cmd>NotesOpen<CR>", { desc = "Google Driveのノートを開く" })
 map("n", "<leader>ne", "<Cmd>NotesTree<CR>", { desc = "Google Driveのノート一覧をツリーで開く" })
 map("n", "<leader>er", "<Cmd>ProjectTree<CR>", { desc = "開発プロジェクトのファイルツリーに戻る" })
+
+-- 開発ツール共用パネル。通常のターミナルとLazyGitはNeovimの端末バッファー、
+-- AIはSidekickのセッションを使用する。表示だけを切り替え、ジョブは停止しない
+-- Alt+1..5で直接選択、Alt+0で非表示。いずれもNORMAL/Terminalモード共通
+local panel = {}
+do
+  local api = vim.api
+  local items = {
+    { name = "terminal", label = "Terminal" },
+    { name = "claude", label = "Claude", ai = true },
+    { name = "codex", label = "Codex", ai = true },
+    { name = "antigravity", label = "Antigravity", ai = true },
+    { name = "git", label = "LazyGit" },
+  }
+  local by_name = {}
+  for _, item in ipairs(items) do by_name[item.name] = item end
+
+  local native_sessions, ai_sessions, last_ai, git_roots = {}, {}, {}, {}
+  local panel_height
+  local leaving = false
+  local function is_leaving()
+    -- v:exitingは通常v:null。VimLeavePre以降は終了コードが入る
+    return leaving or (vim.v.exiting ~= nil and vim.v.exiting ~= vim.NIL) or vim.v.dying > 0
+  end
+  local function warn(message) vim.notify(message, vim.log.levels.WARN) end
+  local function directory(path)
+    return vim.fs.normalize(vim.fn.fnamemodify(path or vim.fn.getcwd(), ":p"))
+  end
+  local function path_key(path)
+    local normalized = directory(path)
+    return vim.fn.has("win32") == 1 and normalized:lower() or normalized
+  end
+  local function session_key(name, cwd) return name .. "\n" .. path_key(cwd) end
+  local function desired_height()
+    return math.max(3, math.min(panel_height or math.floor(vim.o.lines * 0.4), vim.o.lines - 8))
+  end
+  local function valid_window(win) return win and api.nvim_win_is_valid(win) end
+  local function valid_buffer(buf) return buf and api.nvim_buf_is_valid(buf) end
+  local function window(session)
+    if valid_window(session.win) and valid_buffer(session.buf)
+        and api.nvim_win_get_buf(session.win) == session.buf then
+      return session.win
+    end
+  end
+  local function running(session)
+    if session.backend == "terminal" and session.tool then
+      return not session.closed and session:is_running()
+    end
+    return session.job and vim.fn.jobwait({ session.job }, 0)[1] == -1
+  end
+  local function name_of(session) return session.tool and session.tool.name or session.name end
+  local function all_sessions()
+    local result = {}
+    for _, session in pairs(native_sessions) do result[#result + 1] = session end
+    for session in pairs(ai_sessions) do
+      if session.closed then ai_sessions[session] = nil else result[#result + 1] = session end
+    end
+    return result
+  end
+  local function visible_session()
+    local tab = api.nvim_get_current_tabpage()
+    for _, session in ipairs(all_sessions()) do
+      local win = window(session)
+      if win and api.nvim_win_get_tabpage(win) == tab then return session end
+    end
+  end
+  local function remember_height(session)
+    local win = window(session)
+    if win then panel_height = api.nvim_win_get_height(win) end
+  end
+  local function hide_session(session, remember)
+    if is_leaving() then return end
+    local win = window(session)
+    if not win then return end
+    if remember then remember_height(session) end
+    local tab = api.nvim_win_get_tabpage(win)
+    local ordinary = 0
+    for _, other in ipairs(api.nvim_tabpage_list_wins(tab)) do
+      if api.nvim_win_get_config(other).relative == "" then ordinary = ordinary + 1 end
+    end
+    if ordinary == 1 then
+      api.nvim_win_call(win, function() vim.cmd("aboveleft new") end)
+    end
+    if session.tool then
+      -- Sidekickのhideは端末のプロセスを停止しない
+      session:hide()
+    else
+      api.nvim_win_hide(win)
+      session.win = nil
+    end
+  end
+  local function hide_others(keep)
+    -- 共用パネルを別タブへ移動した場合も、古い表示だけを閉じる
+    local tab = api.nvim_get_current_tabpage()
+    for _, session in ipairs(all_sessions()) do
+      local win = window(session)
+      if win and (session ~= keep or api.nvim_win_get_tabpage(win) ~= tab) then
+        hide_session(session, true)
+      end
+    end
+  end
+  local function find_ai(name, cwd)
+    local fallback
+    for session in pairs(ai_sessions) do
+      if not session.closed and name_of(session) == name and path_key(session.cwd) == path_key(cwd) then
+        if running(session) then return session end
+        fallback = session
+      end
+    end
+    return fallback
+  end
+  local function native_running(name, cwd)
+    local session = native_sessions[session_key(name, cwd)]
+    return session and running(session)
+  end
+  local function ai_running(name, cwd)
+    local session = find_ai(name, cwd)
+    return session and running(session)
+  end
+  local function refresh_bar(session)
+    if is_leaving() then return end
+    local win = window(session)
+    if not win then return end
+    local parts = {}
+    local workspace = session.workspace or session.cwd
+    for index, item in ipairs(items) do
+      local active = item.name == name_of(session)
+      local tool_cwd = item.name == "git" and (git_roots[path_key(workspace)] or workspace) or workspace
+      local is_running = (active and running(session)) or (item.ai and ai_running(item.name, tool_cwd))
+          or (not item.ai and native_running(item.name, tool_cwd))
+      -- * は同じ作業ディレクトリの起動中セッションを示す
+      parts[#parts + 1] = (active and "%#TabLineSel#" or "%#TabLine#")
+          .. "%" .. index .. "@v:lua.NvimToolPanelClick@ " .. index .. ":" .. item.label
+          .. (is_running and "*" or "") .. " %T"
+    end
+    local bar = table.concat(parts) .. "%#WinBar#%=%0@v:lua.NvimToolPanelClick@ 0:Hide %T"
+    -- Sidekickはフォーカス時にウィンドウ設定を再適用するため、optsにも保持する
+    if session.tool then
+      session.opts.wo = session.opts.wo or {}
+      session.opts.wo.winbar = bar
+    end
+    vim.wo[win].winbar = bar
+  end
+  local function focus_session(session, focus)
+    local win = window(session)
+    if not win then return end
+    refresh_bar(session)
+    if focus ~= false then
+      api.nvim_set_current_win(win)
+      if running(session) then vim.cmd.startinsert() end
+    end
+  end
+  local function launch_native(name, cwd, command, toggle, workspace)
+    local key = session_key(name, cwd)
+    local session = native_sessions[key]
+    if session and running(session) and toggle and window(session)
+        and api.nvim_win_get_tabpage(session.win) == api.nvim_get_current_tabpage() then
+      hide_session(session, true)
+      return
+    end
+    if session and not running(session) then
+      hide_session(session, true)
+      if valid_buffer(session.buf) then api.nvim_buf_delete(session.buf, { force = true }) end
+      native_sessions[key] = nil
+      session = nil
+    end
+    hide_others(session)
+    if not session then
+      local buf = api.nvim_create_buf(false, true)
+      vim.bo[buf].bufhidden = "hide"
+      vim.bo[buf].swapfile = false
+      session = { name = name, cwd = cwd, buf = buf }
+      native_sessions[key] = session
+    end
+    session.workspace = workspace or cwd
+    if not window(session) then
+      session.win = api.nvim_open_win(session.buf, true, { win = -1, split = "below", height = desired_height() })
+      local wo = vim.wo[session.win]
+      wo.number, wo.relativenumber, wo.signcolumn = false, false, "no"
+      wo.cursorline, wo.spell, wo.list, wo.wrap = false, false, false, false
+      wo.winfixheight = true
+      if not session.job then
+        -- argv形式を使用し、Windowsの空白を含むパスもシェル連結しない
+        local ok, job = pcall(vim.fn.jobstart, command, { term = true, cwd = cwd })
+        if not ok or job <= 0 then
+          hide_session(session, false)
+          native_sessions[key] = nil
+          if valid_buffer(session.buf) then api.nvim_buf_delete(session.buf, { force = true }) end
+          warn(by_name[name].label .. "の起動に失敗しました: " .. tostring(job))
+          return
+        end
+        session.job = job
+      end
+    end
+    focus_session(session, true)
+    return session
+  end
+  local function shell_command()
+    if vim.fn.has("win32") == 1 then
+      for _, executable in ipairs({ "pwsh.exe", "powershell.exe" }) do
+        local path = vim.fn.exepath(executable)
+        if path ~= "" then return { path } end
+      end
+    end
+    return { vim.o.shell }
+  end
+  local function launch_git(cwd)
+    local exe = vim.fn.exepath("lazygit")
+    if exe == "" then
+      warn("LazyGit本体が見つかりません。wingetでJesseDuffield.lazygitを導入してください。")
+      return
+    end
+    local ok, result = pcall(function()
+      return vim.system({ "git", "-C", cwd, "rev-parse", "--show-toplevel" }, { text = true }):wait(3000)
+    end)
+    if not ok or result.code ~= 0 or vim.trim(result.stdout or "") == "" then
+      warn("Gitリポジトリが見つかりません: " .. cwd)
+      return
+    end
+    local root = directory(vim.trim(result.stdout))
+    git_roots[path_key(cwd)] = root
+    return launch_native("git", root, { exe }, false, cwd)
+  end
+
+  -- Sidekickの公開設定フック。セッション生成時に共用パネルの表示設定を適用する
+  function panel.configure_ai(terminal)
+    ai_sessions[terminal] = true
+    terminal.opts.layout = "bottom"
+    terminal.opts.split.height = desired_height()
+    terminal.opts.bo = vim.tbl_extend("force", terminal.opts.bo or {}, { bufhidden = "hide" })
+  end
+  local function open_ai(name, cwd, focus)
+    local config = require("sidekick.config")
+    local tool = config.tools()[name]
+    local command = tool and tool.cmd or {}
+    if not command[1] or vim.fn.executable(command[1]) ~= 1
+        or (name == "codex" and command[2] == "/d" and command[3] == "/c"
+          and (not command[4] or vim.fn.filereadable(command[4]) ~= 1)) then
+      warn(by_name[name].label .. "が見つかりません。:AiCliStatus で確認してください。")
+      return
+    end
+    local session = find_ai(name, cwd)
+    if session and not running(session) then
+      hide_session(session, true)
+      session:close()
+      ai_sessions[session] = nil
+      session = nil
+    end
+    -- 新規起動はSidekickのセッションにcwdを明示する。同名の別プロジェクトへ誤送信しない
+    -- この部分だけSidekickのsessionモジュールを利用し、互換性がなければ警告して中断する
+    local Session = require("sidekick.cli.session")
+    if type(Session.setup) ~= "function" or type(Session.new) ~= "function" or type(Session.attach) ~= "function" then
+      warn("SidekickのセッションAPIと互換性がありません。プラグインのバージョンを確認してください。")
+      return
+    end
+    hide_others(session)
+    if not session then
+      Session.setup()
+      session = Session.new({ tool = name, cwd = cwd, backend = "terminal" })
+      session = Session.attach(session)
+      ai_sessions[session] = true
+    end
+    if not running(session) then
+      warn(by_name[name].label .. "の起動に失敗しました。端末の出力を確認してください。")
+      return
+    end
+    session.opts.split.height = desired_height()
+    session:show()
+    last_ai[path_key(cwd)] = name
+    if focus ~= false then session:focus() end
+    refresh_bar(session)
+    return session
+  end
+  local function safe_open_ai(name, cwd, focus)
+    local ok, session = pcall(open_ai, name, cwd, focus)
+    if not ok then warn("AIエージェントを開けません: " .. tostring(session)); return end
+    return session
+  end
+  local function choose_ai(cwd, callback, choose_always)
+    local selected = last_ai[path_key(cwd)]
+    if selected and not choose_always then return callback(selected) end
+    local config = require("sidekick.config").tools()
+    local choices = {}
+    for _, item in ipairs(items) do
+      local tool = config[item.name]
+      if item.ai and tool and tool.cmd and vim.fn.executable(tool.cmd[1]) == 1 then
+        choices[#choices + 1] = item
+      end
+    end
+    if #choices == 0 then warn("利用可能なAIエージェントがありません。:AiCliStatus で確認してください。"); return end
+    vim.ui.select(choices, { prompt = "AIエージェントを選択", format_item = function(item) return item.label end },
+      function(item) if item then callback(item.name) end end)
+  end
+  function panel.select(name, toggle)
+    local cwd = directory()
+    if name == "terminal" then return launch_native(name, cwd, shell_command(), toggle) end
+    if name == "git" then return launch_git(cwd) end
+    if by_name[name] and by_name[name].ai then return safe_open_ai(name, cwd, true) end
+    warn("未対応の開発ツール: " .. tostring(name))
+  end
+  function panel.hide()
+    local session = visible_session()
+    if session then hide_session(session, true) end
+  end
+  function panel.ai_select()
+    local cwd = directory()
+    choose_ai(cwd, function(name) safe_open_ai(name, cwd, true) end, true)
+  end
+  function panel.ai_toggle()
+    local cwd = directory()
+    local session = visible_session()
+    if session and session.tool and by_name[name_of(session)] and by_name[name_of(session)].ai then
+      return hide_session(session, true)
+    end
+    choose_ai(cwd, function(name) safe_open_ai(name, cwd, true) end)
+  end
+  function panel.ai_close()
+    local cwd = directory()
+    local selected = last_ai[path_key(cwd)]
+    local session = selected and find_ai(selected, cwd)
+    if session then
+      hide_session(session, true)
+      session:close()
+      ai_sessions[session] = nil
+      last_ai[path_key(cwd)] = nil
+    else
+      warn("終了対象のAIセッションがありません。")
+    end
+  end
+  local function send_text(cwd, text)
+    if not text then return end
+    choose_ai(cwd, function(name)
+      local session = safe_open_ai(name, cwd, false)
+      if session then
+        -- セッションIDを指定し、通常のTerminalやGitには絶対に送らない
+        require("sidekick.cli").send({ text = text, filter = { session = session.id }, focus = true })
+      end
+    end)
+  end
+  function panel.ai_send(message)
+    local cwd = directory()
+    -- ウィンドウを切り替える前に、編集ファイルやVisual選択のコンテキストを取得する
+    local rendered, text = require("sidekick.cli").render({ msg = message })
+    if not rendered or rendered == "" or not text then warn("AIへ送信する内容がありません。"); return end
+    send_text(cwd, text)
+  end
+  function panel.ai_prompt()
+    local cwd = directory()
+    require("sidekick.cli").prompt(function(_, text) send_text(cwd, text) end)
+  end
+
+  -- Sidekick標準コマンドやプロンプト経由で表示した場合にも、他の共用パネルを閉じる
+  local group = api.nvim_create_augroup("UserToolPanel", { clear = true })
+  -- 終了処理中にパネルを開き直したり、終了済みジョブを参照したりしない
+  -- QuitPreは終了が取り消される場合もあるので、確定後のVimLeavePreで停止する
+  api.nvim_create_autocmd("VimLeavePre", {
+    group = group,
+    callback = function() leaving = true end,
+  })
+  api.nvim_create_autocmd({ "BufWinEnter", "WinEnter" }, {
+    group = group,
+    callback = function(event)
+      if is_leaving() then return end
+      local buf = event.buf
+      vim.schedule(function()
+        if is_leaving() then return end
+        for _, session in ipairs(all_sessions()) do
+          local win = window(session)
+          if session.buf == buf and win and api.nvim_win_get_tabpage(win) == api.nvim_get_current_tabpage() then
+            hide_others(session)
+            local item = by_name[name_of(session)]
+            if item and item.ai then last_ai[path_key(session.cwd)] = item.name end
+            refresh_bar(session)
+            break
+          end
+        end
+      end)
+    end,
+  })
+  api.nvim_create_autocmd("TermClose", {
+    group = group,
+    callback = function(event)
+      if is_leaving() then return end
+      local buf = event.buf
+      local status = vim.v.event.status
+      vim.schedule(function()
+        if is_leaving() then return end
+        for key, session in pairs(native_sessions) do
+          if session.buf == buf then
+            hide_session(session, true)
+            native_sessions[key] = nil
+            if valid_buffer(buf) then api.nvim_buf_delete(buf, { force = true }) end
+            if status and status ~= 0 then warn(by_name[session.name].label .. "が終了しました（終了コード: " .. status .. "）") end
+            break
+          end
+        end
+        for _, session in ipairs(all_sessions()) do refresh_bar(session) end
+      end)
+    end,
+  })
+  -- :wqallは稼働中の端末があるとE948になる場合がある
+  -- ファイルの保存と終了を分け、保存に失敗した場合は終了しない
+  api.nvim_create_user_command("SaveQuitAll", function(args)
+    local ok, err = pcall(vim.cmd, args.bang and "wall!" or "wall")
+    if not ok then warn("保存に失敗したため終了しません: " .. tostring(err)); return end
+    for _, buf in ipairs(api.nvim_list_bufs()) do
+      if api.nvim_buf_is_loaded(buf) and vim.bo[buf].modified then
+        local kind = vim.bo[buf].buftype
+        if kind == "" or kind == "acwrite" then
+          warn("未保存のバッファーがあるため終了しません: " .. api.nvim_buf_get_name(buf))
+          return
+        end
+      end
+    end
+    vim.cmd("confirm qall")
+  end, { bang = true, desc = "全ファイルを保存してNeovimを終了する" })
+
+  -- コマンドラインの先頭で単独入力した短縮形だけを置換する
+  -- 検索、コマンド引数、コマンドラインウィンドウ、プラグイン内部の:quitには影響しない
+  vim.cmd([[cnoreabbrev <expr> q (getcmdtype() ==# ':' && getcmdline() ==# 'q' && getcmdwintype() ==# '' ? 'qall' : 'q')]])
+  vim.cmd([[cnoreabbrev <expr> wq (getcmdtype() ==# ':' && getcmdline() ==# 'wq' && getcmdwintype() ==# '' ? 'SaveQuitAll' : 'wq')]])
+
+  api.nvim_create_user_command("ToolPanel", function(args)
+    if args.args == "hide" then panel.hide() else panel.select(args.args) end
+  end, { nargs = 1, complete = function() return { "terminal", "claude", "codex", "antigravity", "git", "hide" } end,
+    desc = "開発ツール共用パネルを切り替える" })
+  api.nvim_create_user_command("ToolPanelStatus", function()
+    print("Project cwd: " .. directory())
+    local visible = 0
+    for _, session in ipairs(all_sessions()) do
+      local win = window(session)
+      if win then visible = visible + 1 end
+      print(string.format("%s | running=%s | visible=%s | cwd=%s", name_of(session),
+        tostring(not not running(session)), tostring(not not win), session.cwd))
+    end
+    print("Visible tool panels: " .. visible)
+  end, { desc = "共用パネルのセッションと表示状態を確認" })
+  api.nvim_create_user_command("ToggleTerm", function() panel.select("terminal", true) end, { desc = "共用ターミナルの開閉" })
+  api.nvim_create_user_command("LazyGit", function() panel.select("git") end, { desc = "共用パネルでLazyGitを開く" })
+  for index, item in ipairs(items) do
+    local command = "<Cmd>ToolPanel " .. item.name .. "<CR>"
+    map("n", "<M-" .. index .. ">", command, { silent = true, desc = item.label .. "を表示" })
+    map("t", "<M-" .. index .. ">", "<C-\\><C-n>" .. command, { silent = true, desc = item.label .. "を表示" })
+  end
+  map("n", "<M-0>", "<Cmd>ToolPanel hide<CR>", { silent = true, desc = "開発ツールパネルを隠す" })
+  map("t", "<M-0>", "<C-\\><C-n><Cmd>ToolPanel hide<CR>", { silent = true, desc = "開発ツールパネルを隠す" })
+  -- Winbarのタブクリックでも、同じ切り替え処理を利用する
+  _G.NvimToolPanelClick = function(index)
+    if is_leaving() then return end
+    vim.schedule(function()
+      if is_leaving() then return end
+      vim.cmd.stopinsert()
+      if index == 0 then panel.hide() elseif items[index] then panel.select(items[index].name) end
+    end)
+  end
+  map("n", "<leader>tt", "<Cmd>ToggleTerm<CR>", { desc = "共用ターミナルの開閉" })
+  map("n", "<leader>gg", "<Cmd>LazyGit<CR>", { desc = "共用パネルでLazyGitを開く" })
+end
 
 require("lazy").setup({
   { "tomasr/molokai", lazy = false, priority = 1000,
@@ -611,26 +1095,6 @@ require("lazy").setup({
     },
   },
 
-  -- Neovim内のフローティングウィンドウからLazyGitを使う
-  {
-    "kdheepak/lazygit.nvim",
-    cmd = { "LazyGit", "LazyGitConfig", "LazyGitCurrentFile", "LazyGitFilter", "LazyGitFilterCurrentFile" },
-    dependencies = { "nvim-lua/plenary.nvim" },
-    keys = {
-      {
-        "<leader>gg",
-        function()
-          if vim.fn.executable("lazygit") ~= 1 then
-            vim.notify("LazyGit本体が見つかりません。wingetでJesseDuffield.lazygitを導入してください。", vim.log.levels.WARN)
-            return
-          end
-          vim.cmd("LazyGit")
-        end,
-        desc = "LazyGitを開く",
-      },
-    },
-  },
-
   -- Gitの変更一覧・差分表示・ファイル履歴
   {
     "sindrets/diffview.nvim",
@@ -712,25 +1176,6 @@ require("lazy").setup({
     },
   },
 
-  -- VSCodeの統合ターミナルに相当する機能
-  {
-    "akinsho/toggleterm.nvim",
-    version = "*",
-    cmd = "ToggleTerm",
-    opts = {
-      direction = "horizontal",
-      size = 14,
-      start_in_insert = true,
-      persist_size = true,
-      shell = vim.fn.has("win32") == 1
-          and (vim.fn.executable("pwsh") == 1 and "pwsh" or "powershell")
-          or vim.o.shell,
-    },
-    keys = {
-      { "<leader>tt", "<Cmd>ToggleTerm<CR>", desc = "ターミナルの開閉" },
-    },
-  },
-
   -- Google Drive for desktopの同期フォルダーをObsidian互換のMarkdownノートとして管理する
   -- リンク/バックリンク、タグ、日次ノート、テンプレート、全文検索を提供する
   -- Driveを直接操作するのではなく、Windows上に同期されたローカルファイルを編集する
@@ -763,7 +1208,7 @@ require("lazy").setup({
         date_format = "%Y-%m-%d",
         time_format = "%H:%M",
       },
-      -- インデックスはNeovimのキャッシュ領域に配置され、Drive上へ同期しない。
+      -- インデックスはNeovimのキャッシュ領域に配置され、Drive上へ同期しない
       cache = { enabled = true },
     },
     keys = {
@@ -780,7 +1225,7 @@ require("lazy").setup({
     },
   },
 
-  -- Antigravity CLI、Claude Code、CodexをNeovimの右側または下側で操作する
+  -- Antigravity CLI、Claude Code、Codexを下部の開発ツール共用パネルで操作する
   -- SidekickはCLIの起動・切り替えと編集対象のコンテキスト共有を担当する
   -- エージェント本体のインストール、認証、課金は各CLI側で別途行う
   {
@@ -799,20 +1244,17 @@ require("lazy").setup({
         -- Windows Terminalではtmux/zellijを要求せず、Neovimのターミナルで実行する
         mux = { enabled = false },
         win = {
-          -- 横幅が足りない場合は下部へ配置し、ファイルツリーと編集領域を保つ
-          -- Windows Terminalを広く使う場合はVSCode風の右サイドバーになる
-          layout = vim.o.columns >= 160 and "right" or "bottom",
-          split = {
-            width = 72,
-            height = math.max(12, math.floor(vim.o.lines * 0.4)),
-          },
+          -- 共用パネルは下部固定。高さは切り替え時に共通化する
+          layout = "bottom",
+          config = panel.configure_ai,
+          split = { width = 0, height = math.max(3, math.floor(vim.o.lines * 0.4)) },
         },
         tools = {
           -- Antigravity IDEの起動コマンドではなく、公式Antigravity CLI（agy）を利用する
           antigravity = { cmd = { "agy" } },
           -- Sidekickが用意しているCLI設定を使用する
           claude = { cmd = { claude_executable } },
-          -- Windowsではcmd.exe経由でnpm版Codexの.cmdラッパーを起動する。
+          -- Windowsではcmd.exe経由でnpm版Codexの.cmdラッパーを起動する
           codex = { cmd = codex_command },
         },
         prompts = {
@@ -826,55 +1268,55 @@ require("lazy").setup({
     keys = {
       {
         "<leader>aa",
-        function() require("sidekick.cli").toggle() end,
+        panel.ai_toggle,
         desc = "使用中のAIエージェント画面を開閉する",
       },
       {
         "<leader>as",
-        function() require("sidekick.cli").select({ filter = { installed = true } }) end,
+        panel.ai_select,
         desc = "インストール済みAIエージェントを選択する",
       },
       {
         "<leader>ag",
-        function() open_ai_agent("antigravity", "agy") end,
+        function() panel.select("antigravity") end,
         desc = "Antigravity CLIを開く",
       },
       {
         "<leader>ac",
-        function() open_ai_agent("claude", claude_executable) end,
+        function() panel.select("claude") end,
         desc = "Claude Codeを開く",
       },
       {
         "<leader>ao",
-        function() open_ai_agent("codex", codex_command[1]) end,
+        function() panel.select("codex") end,
         desc = "Codex CLIを開く",
       },
       {
         "<leader>af",
-        function() require("sidekick.cli").send({ msg = "{file}" }) end,
+        function() panel.ai_send("{file}") end,
         desc = "現在のファイルパスをAIへ送る",
       },
       {
         "<leader>av",
-        function() require("sidekick.cli").send({ msg = "{selection}" }) end,
+        function() panel.ai_send("{selection}") end,
         mode = "x",
         desc = "選択したコードをAIへ送る",
       },
       {
         "<leader>at",
-        function() require("sidekick.cli").send({ msg = "{this}" }) end,
+        function() panel.ai_send("{this}") end,
         mode = { "n", "x" },
         desc = "現在のコード位置または選択範囲をAIへ送る",
       },
       {
         "<leader>ap",
-        function() require("sidekick.cli").prompt() end,
+        panel.ai_prompt,
         mode = { "n", "x" },
         desc = "AIへ送るプロンプトを選択する",
       },
       {
         "<leader>ad",
-        function() require("sidekick.cli").close() end,
+        panel.ai_close,
         desc = "AIエージェントのセッションを終了する",
       },
     },
@@ -1205,7 +1647,7 @@ vim.api.nvim_create_autocmd("LspAttach", {
 -- ファイルツリーは起動時に常時表示し、編集中のファイルがあれば編集側にフォーカスを残す
 map("n", "<leader>e", "<Cmd>NvimTreeToggle<CR>", { desc = "ファイルツリー表示の切り替え" })
 map("n", "<leader>ef", "<Cmd>NvimTreeFindFile<CR>", { desc = "現在のファイルをツリーで選択" })
-map("n", "<leader>gs", "<Cmd>Git<CR>", { desc = "Gitステータスを表示（vim-fugitive）" })
+map("n", "<leader>gs", "<Cmd>LazyGit<CR>", { desc = "共用パネルでGitステータスを表示" })
 map("n", "<leader>bd", "<Cmd>bdelete<CR>", { desc = "現在のファイルを閉じる" })
 vim.api.nvim_create_user_command("Nt", "NvimTreeToggle", {})
 
